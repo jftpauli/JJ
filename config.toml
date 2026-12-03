@@ -26,8 +26,8 @@ timesfm = "timesfm"
 chronos2 = "chronos"
 sundial = "sundial"
 moirai = "moirai"
-timestral = "timesfm"
-t0gamma = "timesfm"
+timestral = "timestral"
+t0gamma = "t0gamma"
 
 [DATA_PATHS]
 cpi = "data/OECD_cpi_yoy_latest_monthly_panel.csv"

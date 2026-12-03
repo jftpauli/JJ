@@ -34,8 +34,8 @@ VENVS = {
     "sundial": venv_python("sundial"),
     "timesfm": venv_python("timesfm"),
     "moirai": venv_python("moirai"),
-    "timestral": venv_python("timesfm"),
-    "t0gamma": venv_python("timesfm"),
+    "timestral": venv_python("timestral"),
+    "t0gamma": venv_python("t0gamma"),
 }
 
 

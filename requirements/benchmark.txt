@@ -5,6 +5,7 @@ idna==3.19
 interface_meta==2.0.1
 narwhals==2.26.0
 numpy==2.2.6
+openpyxl==3.1.5
 packaging==26.3
 pandas==2.3.3
 patsy==1.0.3

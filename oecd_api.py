@@ -18,6 +18,7 @@ Outputs in ``data/``:
 * ``OECD_ipi_yoy_vintages_monthly_long.csv``
 * ``OECD_cpi_yoy_latest_monthly_panel.csv``
 * ``OECD_ipi_yoy_latest_monthly_panel.csv``
+* ``FCIs_ABV_IMFER_v4-FCIs.csv``
 
 The first two files retain every edition and are the source for real-time
 analysis. The two panel files select the latest available release for each
@@ -49,6 +50,11 @@ START_DATE = "1990-01"
 END_DATE = "2026-08"
 OUTPUT_FOLDER = "data"
 REQUEST_TIMEOUT = 180
+FCI_URL = (
+    "https://raw.githubusercontent.com/arrigons/FCIs/main/"
+    "FCIs_ABV_IMFER_v4.xlsx"
+)
+FCI_FILE = "FCIs_ABV_IMFER_v4-FCIs.csv"
 
 REVISION_FLOW = (
     "OECD.SDD.STES,"
@@ -77,6 +83,31 @@ LATEST_RELEASE_FILES = {
     "CPI_YOY": "OECD_cpi_yoy_latest_monthly_panel.csv",
     "IPI_YOY": "OECD_ipi_yoy_latest_monthly_panel.csv",
 }
+
+
+def download_fci():
+    """Download the published FCI workbook and save its data sheet as CSV."""
+
+    response = requests.get(FCI_URL, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    fci = pd.read_excel(io.BytesIO(response.content), sheet_name="FCIs")
+
+    required_columns = {"date", "iso_alpha3", "ew_fci", "pca_fci", "tvp_fci"}
+    missing = required_columns - set(fci.columns)
+    if missing:
+        raise ValueError(
+            f"FCI workbook is missing required columns: {sorted(missing)}"
+        )
+    if fci.empty:
+        raise ValueError("FCI workbook contains no observations.")
+
+    # Keep the date format expected by run_multivariate.load_fci().
+    fci["date"] = pd.to_datetime(fci["date"], errors="raise").dt.strftime(
+        "%m/%d/%Y"
+    )
+    path = os.path.join(OUTPUT_FOLDER, FCI_FILE)
+    fci.to_csv(path, index=False)
+    print(f"saved {path}")
 
 
 def fetch_revisions(country):
@@ -276,9 +307,10 @@ def report(vintages, variable):
 
 
 def main():
-    """Download, transform, and save the two vintage targets."""
+    """Download and save OECD targets and the FCI input for multivariate runs."""
 
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+    download_fci()
     all_vintages = []
 
     for country in COUNTRIES:

@@ -1,5 +1,5 @@
-"""Multivariate pipeline: rolling-origin quantile forecasts of CPI and IPI with a
-financial conditions index (FCI) as past-only covariate
+"""Multivariate pipeline: rolling-origin quantile forecasts of CPI and IPI with
+past-only covariates
 -> results/multivariate/<model>_<indicator>_forecasts.csv
 
 Models: chronos2, t0gamma, timestral (zero-shot, FCI as covariate) and qar
@@ -7,6 +7,8 @@ Models: chronos2, t0gamma, timestral (zero-shot, FCI as covariate) and qar
 
 The output files have the same layout as results/<model>_<indicator>_forecasts.csv,
 so the univariate runs are the natural "without FCI" comparison.
+For CPI, covariates are the US monthly expectations, unemployment, import-price
+index, and FCI. IPI uses only the FCI.
 
 Usage:
     python run_multivariate.py                 # all models, each in its own venv
@@ -16,12 +18,21 @@ Usage:
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pandas as pd
 
-from config import COUNTRIES, DATA_PATHS, FCI_COLUMN, INDICATORS, RESULTS_PATH
+from config import DATA_PATHS, FCI_COLUMN, INDICATORS, RESULTS_PATH
 
 OUT_PATH = RESULTS_PATH / "multivariate"
+COUNTRIES = ["USA"]
+COVARIATE_PATH = Path(__file__).resolve().parent / "data" / "monthly_covariates.csv"
+CPI_COVARIATES = [
+    FCI_COLUMN,
+    "longtermexpectation",
+    "unemployment",
+    "import_price_index",
+]
 
 MODEL_NAMES = ["qar", "chronos2", "t0gamma", "timestral"]
 
@@ -34,11 +45,21 @@ FORECASTERS = {
 
 
 def load_fci(column=FCI_COLUMN):
-    """FCI panel in the layout of the OECD panels: monthly index, one column per country."""
+    """Load the FCI as a monthly USA series."""
 
     fci = pd.read_csv(DATA_PATHS["fci"], usecols=["date", "iso_alpha3", column])
     fci["date"] = pd.to_datetime(fci["date"], format="%m/%d/%Y")
-    return fci.pivot(index="date", columns="iso_alpha3", values=column)[COUNTRIES]
+    fci = fci.loc[fci["iso_alpha3"] == "USA", ["date", column]]
+    return fci.set_index("date").sort_index()[[column]]
+
+
+def load_us_covariates():
+    """Load the US columns from the compiled monthly covariate panel."""
+
+    covariates = pd.read_csv(COVARIATE_PATH, parse_dates=["date"])
+    covariates = covariates.loc[covariates["region"] == "US"].copy()
+    covariates = covariates.drop(columns="region").set_index("date").sort_index()
+    return covariates
 
 
 def worker(model_name):
@@ -47,6 +68,7 @@ def worker(model_name):
 
     f = getattr(mv, FORECASTERS[model_name])
     fci = load_fci()
+    us_covariates = load_us_covariates()
     OUT_PATH.mkdir(parents=True, exist_ok=True)
 
     for indicator in INDICATORS:
@@ -54,8 +76,15 @@ def worker(model_name):
 
         results = {}
         for i, c in enumerate(panel, start=1):
-            print_progress(f"{model_name}+fci/{indicator}", i, len(panel.columns))
-            x = fci[c]
+            covariate_names = CPI_COVARIATES if indicator == "cpi" else [FCI_COLUMN]
+            print_progress(f"{model_name}+{indicator} covariates/{indicator}", i, len(panel.columns))
+
+            x = pd.DataFrame(index=panel[c].index)
+            x[FCI_COLUMN] = fci.reindex(panel[c].index)[FCI_COLUMN]
+            if indicator == "cpi":
+                x = x.join(us_covariates[CPI_COVARIATES[1:]], how="left")
+
+            x = x[covariate_names]
             # backtest hands the forecaster y up to the origin; x is cut to the same dates
             forecast = lambda y, h, x=x: f(y, x.reindex(y.index), h=h)
             results[c] = country_forecasts(forecast, panel[c])

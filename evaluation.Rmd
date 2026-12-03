@@ -42,6 +42,10 @@ ipi <- read.csv(DATA_PATHS$ipi)
 Select multiple indicators here when required. Each indicator is evaluated
 independently: scores, tables, and plots are produced separately and are never
 averaged or pooled across indicators.
+`MURPHY_LIMITS` optionally sets the threshold range for each indicator's
+Murphy diagrams; it does not filter the forecasts used to calculate scores.
+Each diagram averages elementary quantile scores over all configured
+quantiles, giving a decomposition of WIS across thresholds.
 
 ```{r evaluation-setup}
 library(dplyr)
@@ -53,7 +57,7 @@ library(scoringRules)
 SELECTED_COUNTRIES <- COUNTRIES
 SELECTED_HORIZONS <- c(1, 12)
 SELECTED_INDICATORS <- c("cpi", "ipi")
-SELECTED_MODELS <- c("chronos2", "qar", "sundial", "timestral", "t0gamma") #"gas",
+SELECTED_MODELS <- c("gas", "chronos2", "qar", "sundial", "timestral", "t0gamma")
 PLOT_COUNTRY <- SELECTED_COUNTRIES[1]
 MURPHY_LIMITS <- list(ipi = c(-50, 50))   # NULL / absent = full range
 
@@ -69,7 +73,7 @@ stopifnot(all(SELECTED_INDICATORS %in% names(INDICATOR_DATA)))
 ```
 
 
-# Evaluation by indicator
+# Univariate evaluation by indicator
 
 Every iteration below is a separate evaluation problem. The named
 `evaluation_results` list preserves the indicator boundary for downstream use;
@@ -84,21 +88,27 @@ model_name_for <- function(result_name, indicator_suffix) {
   substr(result_name, 1, nchar(result_name) - nchar(indicator_suffix))
 }
 
-load_indicator_forecasts <- function(indicator, horizon) {
+load_indicator_forecasts <- function(indicator, horizon, forecast_results, countries, models) {
   indicator_suffix <- paste0("_", indicator, "_forecasts")
-  candidates <- names(results)[endsWith(names(results), indicator_suffix)]
-  selected <- candidates[
-    vapply(candidates, model_name_for, character(1), indicator_suffix) %in%
-      SELECTED_MODELS
-  ]
+  candidates <- names(forecast_results)[endsWith(names(forecast_results), indicator_suffix)]
+  selected <- if (is.null(models)) {
+    candidates
+  } else {
+    candidates[
+      vapply(candidates, model_name_for, character(1), indicator_suffix) %in% models
+    ]
+  }
+  if (length(selected) == 0) {
+    stop("No forecast files selected for ", indicator)
+  }
 
-  bind_rows(lapply(selected, function(result_name) {
-    df <- results[[result_name]]
+  forecasts <- bind_rows(lapply(selected, function(result_name) {
+    df <- forecast_results[[result_name]]
     df$model <- model_name_for(result_name, indicator_suffix)
     df
   })) %>%
     filter(
-      country %in% SELECTED_COUNTRIES,
+      country %in% .env$countries,
       horizon == !!horizon,
       !is.na(actual)
     ) %>%
@@ -106,13 +116,18 @@ load_indicator_forecasts <- function(indicator, horizon) {
       origin = as.Date(origin),
       target_date = origin %m+% months(!!horizon)
     )
+  if (nrow(forecasts) == 0) {
+    stop("No forecasts for ", indicator, " at horizon ", horizon,
+         " in ", paste(countries, collapse = ", "))
+  }
+  forecasts
 }
 
-evaluate_indicator <- function(indicator, horizon) {
-  forecasts <- load_indicator_forecasts(indicator, horizon)
+evaluate_indicator <- function(indicator, horizon, forecast_results, countries, models, plot_country) {
+  forecasts <- load_indicator_forecasts(indicator, horizon, forecast_results, countries, models)
   historical <- INDICATOR_DATA[[indicator]] %>%
-    select(TIME_PERIOD, all_of(PLOT_COUNTRY)) %>%
-    rename(date = TIME_PERIOD, value = all_of(PLOT_COUNTRY)) %>%
+    select(TIME_PERIOD, all_of(plot_country)) %>%
+    rename(date = TIME_PERIOD, value = all_of(plot_country)) %>%
     mutate(date = as.Date(date))
 
   y <- forecasts$actual
@@ -171,8 +186,7 @@ evaluate_indicator <- function(indicator, horizon) {
     historical = historical,
     scores_summary = scores_summary,
     coverage = coverage,
-    murphy         = murphy_scores(forecasts, limits = MURPHY_LIMITS[[indicator]]),
-    murphy_overall = murphy_scores_overall(forecasts, limits = MURPHY_LIMITS[[indicator]])
+    murphy = murphy_scores(forecasts, alphas = TAU, limits = MURPHY_LIMITS[[indicator]])
   )
 }
 
@@ -182,7 +196,11 @@ evaluation_keys <- expand.grid(
 )
 
 evaluation_results <- setNames(
-  Map(evaluate_indicator, evaluation_keys$indicator, evaluation_keys$horizon),
+  Map(function(indicator, horizon) {
+    evaluate_indicator(
+      indicator, horizon, results, SELECTED_COUNTRIES, SELECTED_MODELS, PLOT_COUNTRY
+    )
+  }, evaluation_keys$indicator, evaluation_keys$horizon),
   paste(evaluation_keys$indicator, evaluation_keys$horizon, sep = "_h")
 )
 ```
@@ -191,34 +209,73 @@ Each indicator-horizon pair below is evaluated and reported fully separately:
 no scores, tables, or plots ever mix horizons.
 
 ```{r report-indicators, results='asis'}
-for (i in seq_len(nrow(evaluation_keys))) {
-  indicator <- evaluation_keys$indicator[i]
-  horizon <- evaluation_keys$horizon[i]
-  result <- evaluation_results[[paste0(indicator, "_h", horizon)]]
-  forecasts <- result$forecasts
-  historical <- result$historical
-  scores_summary <- result$scores_summary
-  coverage <- result$coverage
-  lim <- MURPHY_LIMITS[[indicator]]
+report_evaluations <- function(evaluation_results, evaluation_keys, countries, plot_country) {
+  for (i in seq_len(nrow(evaluation_keys))) {
+    indicator <- evaluation_keys$indicator[i]
+    horizon <- evaluation_keys$horizon[i]
+    result <- evaluation_results[[paste0(indicator, "_h", horizon)]]
+    forecasts <- result$forecasts
+    historical <- result$historical
+    scores_summary <- result$scores_summary
+    coverage <- result$coverage
+    lim <- MURPHY_LIMITS[[indicator]]
 
-  cat("\n## ", toupper(indicator), " - horizon ", horizon, "\n\n", sep = "")
-  cat("All metrics below use only ", toupper(indicator),
-      " forecasts at horizon ", horizon,
-      " and are not combined with other indicators or horizons.\n\n", sep = "")
+    cat("\n## ", toupper(indicator), " - horizon ", horizon, "\n\n", sep = "")
+    cat("All metrics below use only ", toupper(indicator),
+        " forecasts at horizon ", horizon,
+        " and are not combined with other indicators or horizons.\n\n", sep = "")
 
-  print(plot_model_comparison(
-    forecasts, historical, indicator, horizon, PLOT_COUNTRY
-  ))
-  print(scores_summary)
-  print(plot_wis_decomposition(
-    scores_summary, indicator, horizon, SELECTED_COUNTRIES
-  ))
-  print(plot_pit(
-    forecasts, indicator, horizon, SELECTED_COUNTRIES
-  ))
-  print(plot_coverage(
-    coverage, indicator, horizon, SELECTED_COUNTRIES
-  ))
-  print(plot_murphy(result$murphy, indicator, horizon, SELECTED_COUNTRIES, limits = lim))
-  print(plot_murphy_overall(result$murphy_overall, indicator, horizon, SELECTED_COUNTRIES, limits = lim))
+    print(plot_model_comparison(
+      forecasts, historical, indicator, horizon, plot_country
+    ))
+    print(scores_summary)
+    print(plot_wis_decomposition(
+      scores_summary, indicator, horizon, countries
+    ))
+    print(plot_pit(
+      forecasts, indicator, horizon, countries
+    ))
+    print(plot_coverage(
+      coverage, indicator, horizon, countries
+    ))
+    print(plot_murphy(result$murphy, indicator, horizon, countries, limits = lim))
+  }
 }
+
+report_evaluations(evaluation_results, evaluation_keys, SELECTED_COUNTRIES, PLOT_COUNTRY)
+```
+
+# Multivariate evaluation by indicator
+
+These results use only USA forecasts from the multivariate results directory.
+They are evaluated independently of the univariate results above, using the
+same indicators, horizons, scores, and plots. All available multivariate models
+are included.
+
+```{r evaluate-multivariate, results='hide'}
+MULTIVARIATE_COUNTRIES <- "USA"
+multivariate_path <- file.path(RESULTS_PATH, "multivariate")
+if (!dir.exists(multivariate_path)) {
+  stop("Multivariate results directory does not exist: ", multivariate_path)
+}
+multivariate_files <- list.files(multivariate_path, pattern = "\\.csv$", full.names = TRUE)
+multivariate_results <- lapply(multivariate_files, read.csv)
+names(multivariate_results) <- tools::file_path_sans_ext(basename(multivariate_files))
+
+multivariate_evaluation_results <- setNames(
+  Map(function(indicator, horizon) {
+    evaluate_indicator(
+      indicator, horizon, multivariate_results, MULTIVARIATE_COUNTRIES,
+      models = NULL, plot_country = MULTIVARIATE_COUNTRIES[1]
+    )
+  }, evaluation_keys$indicator, evaluation_keys$horizon),
+  paste(evaluation_keys$indicator, evaluation_keys$horizon, sep = "_h")
+)
+```
+
+```{r report-multivariate, results='asis'}
+report_evaluations(
+  multivariate_evaluation_results, evaluation_keys,
+  MULTIVARIATE_COUNTRIES, MULTIVARIATE_COUNTRIES[1]
+)
+```
