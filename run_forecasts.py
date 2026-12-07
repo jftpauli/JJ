@@ -14,7 +14,7 @@ WORKER = ROOT / "forecast_worker.py"
 OECD_SCRIPT = ROOT / "oecd_api.py"
 
 # Select models to run here.
-MODEL_NAMES = ["historical", "qar", "timesfm", "chronos2", "moirai", "timestral", "t0gamma", "sundial"]
+MODEL_NAMES = ["historical", "qar", "timesfm", "chronos2", "chronos3", "moirai", "timestral", "t0gamma", "sundial"]
 
 
 def venv_python(environment_name):
@@ -31,6 +31,7 @@ VENVS = {
     "historical": venv_python("benchmark"),
     "qar": venv_python("benchmark"),
     "chronos2": venv_python("chronos"),
+    "chronos3": venv_python("chronos3"),
     "sundial": venv_python("sundial"),
     "timesfm": venv_python("timesfm"),
     "moirai": venv_python("moirai"),

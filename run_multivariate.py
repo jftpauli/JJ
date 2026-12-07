@@ -2,7 +2,7 @@
 past-only covariates
 -> results/multivariate/<model>_<indicator>_forecasts.csv
 
-Models: chronos2, t0gamma, timestral (zero-shot, FCI as covariate) and qar
+Models: chronos2, chronos3, t0gamma, timestral (zero-shot, FCI as covariate) and qar
 (quantile AR plus FCI lags) as the benchmark. See models/multivariate.py.
 
 The output files have the same layout as results/<model>_<indicator>_forecasts.csv,
@@ -34,11 +34,12 @@ CPI_COVARIATES = [
     "import_price_index",
 ]
 
-MODEL_NAMES = ["qar", "chronos2", "t0gamma", "timestral"]
+MODEL_NAMES = ["qar", "chronos2", "chronos3", "t0gamma", "timestral"]
 
 FORECASTERS = {
     "qar": "qar_x",
     "chronos2": "chronos2_x",
+    "chronos3": "chronos3_x",
     "t0gamma": "t0gamma_x",
     "timestral": "timestral_x",
 }

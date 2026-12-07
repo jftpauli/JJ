@@ -15,6 +15,7 @@ AVAILABLE_MODELS = {
     "historical": lambda: __import__("models.historical_quantiles", fromlist=["historical_quantiles"]).historical_quantiles,
     "qar": lambda: __import__("models.qar", fromlist=["quantile_ar"]).quantile_ar,
     "chronos2": lambda: __import__("models.chronos2", fromlist=["chronos2"]).chronos2,
+    "chronos3": lambda: __import__("models.chronos3", fromlist=["chronos3"]).chronos3,
     "sundial": lambda: __import__("models.sundial", fromlist=["sundial"]).sundial,
     "timesfm": lambda: __import__("models.timesfm", fromlist=["timesfm"]).timesfm,
     "moirai": lambda: __import__("models.moirai", fromlist=["moirai"]).moirai,

@@ -6,6 +6,7 @@ and x is a DataFrame of covariates on the same index. Covariates enter as
 past-only inputs: no model sees values after the origin.
 
 * chronos2_x  - Chronos-2, covariates as `past_covariates`.
+* chronos3_x  - Chronos-3, covariates as `past_covariates`.
 * t0gamma_x   - t0-gamma, covariates as HISTORICAL variates.
 * timestral_x - Timestral, covariates as `past_covariates`.
 * qar_x       - quantile AR augmented with covariate lags.
@@ -51,6 +52,29 @@ def chronos2_x(y, x, h=12, quantiles=QUANTILES):
     )
 
     # (n_series=1, n_targets=1, h, n_quantiles) -> the row for horizon h
+    row = preds[0][0].to("cpu").numpy().astype(float)[int(h) - 1]
+
+    return pd.Series(np.sort(row), index=quantiles, name="forecast")
+
+
+def chronos3_x(y, x, h=12, quantiles=QUANTILES):
+    """Chronos-3 with past-only covariates."""
+
+    from models.chronos3 import PREDICT_KWARGS, load_pipeline
+
+    y, x = _aligned(y, x)
+    past_covariates = {
+        str(name): x[name].to_numpy()
+        for name in x.columns
+    }
+    preds, _ = load_pipeline().predict_quantiles(
+        [{"target": y.to_numpy(), "past_covariates": past_covariates}],
+        prediction_length=int(h),
+        quantile_levels=[float(tau) for tau in quantiles],
+        **PREDICT_KWARGS,
+    )
+
+    # (n_targets=1, h, n_quantiles) -> the row for horizon h
     row = preds[0][0].to("cpu").numpy().astype(float)[int(h) - 1]
 
     return pd.Series(np.sort(row), index=quantiles, name="forecast")
