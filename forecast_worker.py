@@ -12,9 +12,7 @@ from config import (COUNTRIES, DATA_PATHS, FORECAST_HORIZONS,
                     FORECAST_START_DATE, INDICATORS, QUANTILES, RESULTS_PATH)
 
 AVAILABLE_MODELS = {
-    "historical": lambda: __import__("models.historical_quantiles", fromlist=["historical_quantiles"]).historical_quantiles,
     "qar": lambda: __import__("models.qar", fromlist=["quantile_ar"]).quantile_ar,
-    "chronos2": lambda: __import__("models.chronos2", fromlist=["chronos2"]).chronos2,
     "chronos3": lambda: __import__("models.chronos3", fromlist=["chronos3"]).chronos3,
     "sundial": lambda: __import__("models.sundial", fromlist=["sundial"]).sundial,
     "timesfm": lambda: __import__("models.timesfm", fromlist=["timesfm"]).timesfm,
@@ -43,7 +41,15 @@ def backtest(forecast, y, h):
     happened yet.
     """
 
-    y = y.dropna()
+    # Trim the ragged start/end only. An interior gap must be filled upstream
+    # (api_calls.latest_release_panel), not dropped here: dropping would make
+    # every model see a different calendar and misalign shift(-h) actuals.
+    y = y.loc[y.first_valid_index():y.last_valid_index()]
+    if y.isna().any():
+        raise ValueError(
+            f"{y.name}: interior NaN at {list(y.index[y.isna()].strftime('%Y-%m'))}; "
+            "fix the input panel instead of forecasting around the gap"
+        )
     # drop the last h origins so every target date has an actual value on record
     origins = y.index[y.index >= pd.Timestamp(FORECAST_START_DATE)][:-h]
 

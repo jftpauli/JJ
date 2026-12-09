@@ -375,16 +375,31 @@ def select_index(frame, variable):
 
 
 def derive_yoy(index_vintages, variable, country):
-    """Derive 12-month growth independently inside each OECD edition."""
+    """Derive 12-month growth independently inside each OECD edition.
 
-    result = index_vintages.sort_values(
-        ["edition", "time_period"]
-    ).copy()
-    result["value"] = (
-        result.groupby("edition")["value"]
-        .pct_change(12)
-        .mul(100)
-    )
+    Each edition's index is first put on a complete monthly calendar and
+    interior gaps in the level are interpolated (e.g. USA CPI 2025-10, never
+    published), so the 12-month change always compares the same calendar
+    month and never reaches back 13 months across a missing row.
+    """
+
+    def yoy(edition):
+        level = (
+            edition.set_index("time_period")["value"]
+            .sort_index()
+            .asfreq("MS")
+            .interpolate(method="time", limit_area="inside")
+        )
+        return level.pct_change(12, fill_method=None).mul(100)
+
+    result = pd.concat(
+        {e: yoy(g) for e, g in index_vintages.groupby("edition")},
+        names=["edition", "time_period"],
+    ).rename("value").reset_index()
+    edition_periods = index_vintages.drop_duplicates("edition").set_index(
+        "edition"
+    )["edition_period"]
+    result["edition_period"] = result["edition"].map(edition_periods)
     result = result.dropna(subset=["value"])
     result["country"] = country
     result["variable"] = variable

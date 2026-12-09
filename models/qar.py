@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 
-from config import QUANTILES
+from config import LOOKBACK, QUANTILES
 
 # Largest lag order considered. For monthly year-on-year data 13 is the natural
 # ceiling: since y_{t+1} - y_t = d_{t+1} - d_{t-11}, the thirteenth lag carries
@@ -47,13 +47,15 @@ def select_lags(y, h, max_lags=MAX_LAGS):
     return best_p
 
 
-def quantile_ar(y, h=12, p=None, quantiles=QUANTILES):
+def quantile_ar(y, h=12, p=None, lookback=LOOKBACK, quantiles=QUANTILES):
     """Forecast the quantiles of y_{t+h} from the end of the sample.
 
     p is chosen by the median-regression SIC (select_lags) unless given.
+    Estimated on the last `lookback` observations - the same window the
+    foundation models get as context.
     """
 
-    y = pd.Series(y).astype(float)
+    y = pd.Series(y).astype(float).iloc[-lookback:]
     p = select_lags(y, h) if p is None else p
 
     X = sm.add_constant(pd.concat(

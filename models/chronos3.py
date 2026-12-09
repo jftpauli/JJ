@@ -1,7 +1,7 @@
 """Chronos-3 - the pretrained time-series foundation model, zero-shot.
 
 Amazon's Chronos-3 (Dec 2026), used as it ships: no fine-tuning, no text
-conditioning. Same setup as models/chronos2.py: at each origin it sees the
+conditioning. At each origin it sees the last LOOKBACK months of the
 series' own past and emits the quantiles of y_{t+1..t+h} in one forward pass
 (h = 12 is far below its 1024-step output), so the forecast for h is direct.
 
@@ -23,7 +23,7 @@ Deterministic: quantiles come from a quantile head, not sampled paths.
 import numpy as np
 import pandas as pd
 
-from config import QUANTILES
+from config import LOOKBACK, QUANTILES
 
 MODEL_ID = "amazon/chronos-3-base"
 
@@ -48,14 +48,15 @@ def load_pipeline(model_id=MODEL_ID, device="auto"):
     return _PIPELINES[model_id, device]
 
 
-def chronos3(y, h=12, quantiles=QUANTILES, model_id=MODEL_ID, device="auto"):
+def chronos3(y, h=12, lookback=LOOKBACK, quantiles=QUANTILES, model_id=MODEL_ID, device="auto"):
     """Forecast the quantiles of y_{t+h} from the end of the sample.
 
+    Uses the last `lookback` observations, like the other foundation models.
     NaNs inside the history are passed through: Chronos-3 handles missing
     values natively.
     """
 
-    y = pd.Series(y).astype(float)
+    y = pd.Series(y).astype(float).iloc[-lookback:]
 
     preds, _ = load_pipeline(model_id, device).predict_quantiles(
         [y.to_numpy()],

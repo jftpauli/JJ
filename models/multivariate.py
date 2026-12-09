@@ -5,7 +5,6 @@ predictive quantiles for y_{t+h}, where y is the target history up to origin t
 and x is a DataFrame of covariates on the same index. Covariates enter as
 past-only inputs: no model sees values after the origin.
 
-* chronos2_x  - Chronos-2, covariates as `past_covariates`.
 * chronos3_x  - Chronos-3, covariates as `past_covariates`.
 * t0gamma_x   - t0-gamma, covariates as HISTORICAL variates.
 * timestral_x - Timestral, covariates as `past_covariates`.
@@ -34,35 +33,13 @@ def _aligned(y, x):
     return y, x
 
 
-def chronos2_x(y, x, h=12, quantiles=QUANTILES):
-    """Chronos-2 with past-only covariates."""
-
-    from models.chronos2 import load_pipeline
-
-    y, x = _aligned(y, x)
-    past_covariates = {
-        str(name): x[name].to_numpy()
-        for name in x.columns
-    }
-    preds, _ = load_pipeline().predict_quantiles(
-        [{"target": y.to_numpy(), "past_covariates": past_covariates}],
-        prediction_length=int(h),
-        quantile_levels=[float(tau) for tau in quantiles],
-        limit_prediction_length=False,
-    )
-
-    # (n_series=1, n_targets=1, h, n_quantiles) -> the row for horizon h
-    row = preds[0][0].to("cpu").numpy().astype(float)[int(h) - 1]
-
-    return pd.Series(np.sort(row), index=quantiles, name="forecast")
-
-
-def chronos3_x(y, x, h=12, quantiles=QUANTILES):
-    """Chronos-3 with past-only covariates."""
+def chronos3_x(y, x, h=12, lookback=LOOKBACK, quantiles=QUANTILES):
+    """Chronos-3 with past-only covariates, on the last `lookback` observations."""
 
     from models.chronos3 import PREDICT_KWARGS, load_pipeline
 
     y, x = _aligned(y, x)
+    y, x = y.iloc[-lookback:], x.iloc[-lookback:]
     past_covariates = {
         str(name): x[name].to_numpy()
         for name in x.columns
@@ -160,14 +137,14 @@ def timestral_x(y, x, h=12, lookback=LOOKBACK, quantiles=QUANTILES):
     return pd.Series(np.sort(preds), index=quantiles, name="forecast")
 
 
-def qar_x(y, x, h=12, quantiles=QUANTILES, max_x_lags=MAX_X_LAGS):
+def qar_x(y, x, h=12, lookback=LOOKBACK, quantiles=QUANTILES, max_x_lags=MAX_X_LAGS):
     """Quantile ARX: quantiles of y_{t+h} from target and covariate lags.
 
         Q(y_{t+h} | .) = a + sum_j b_j y_{t-j} + sum_m sum_l c_ml x_m,t-l
 
     p is chosen as in quantile_ar (median-regression SIC on y alone), then k in
     1..max_x_lags by the same criterion with p fixed. The shared lag count is
-    applied to every covariate.
+    applied to every covariate. Estimated on the last `lookback` observations.
     """
 
     import statsmodels.api as sm
@@ -175,6 +152,8 @@ def qar_x(y, x, h=12, quantiles=QUANTILES, max_x_lags=MAX_X_LAGS):
     from models.qar import select_lags
 
     y, x = _aligned(y, x)
+    # same estimation window as the foundation models' context
+    y, x = y.iloc[-lookback:], x.iloc[-lookback:]
     p = select_lags(y, h)
 
     y_lags = pd.concat([y.shift(j).rename(f"y_lag{j}") for j in range(p)], axis=1)

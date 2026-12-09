@@ -17,13 +17,11 @@ FCI_COLUMN = "tvp_fci"
 # Path to the local Bistro installation
 BISTRO_ROOT = "C:/Users/juliu/Documents/Forschung/third_party/bistro"
 
-MODELS = ["historical", "qar", "timesfm", "chronos2", "chronos3", "sundial", "moirai", "timestral", "t0gamma"]
+MODELS = ["qar", "timesfm", "chronos3", "sundial", "moirai", "timestral", "t0gamma"]
 
 [MODEL_ENVIRONMENTS]
-historical = "benchmark"
 qar = "benchmark"
 timesfm = "timesfm"
-chronos2 = "chronos"
 chronos3 = "chronos3"
 sundial = "sundial"
 moirai = "moirai"

@@ -2,17 +2,17 @@
 past-only covariates
 -> results/multivariate/<model>_<indicator>_forecasts.csv
 
-Models: chronos2, chronos3, t0gamma, timestral (zero-shot, FCI as covariate) and qar
+Models: chronos3, t0gamma, timestral (zero-shot, FCI as covariate) and qar
 (quantile AR plus FCI lags) as the benchmark. See models/multivariate.py.
 
 The output files have the same layout as results/<model>_<indicator>_forecasts.csv,
 so the univariate runs are the natural "without FCI" comparison.
-For CPI, covariates are US unemployment, import prices minus CPI (YoY), and
+For CPI, covariates are each country's unemployment, import prices minus CPI (YoY), and
 the FCI. IPI uses only the FCI.
 
 Usage:
     python run_multivariate.py                 # all models, each in its own venv
-    python run_multivariate.py qar chronos2    # a subset
+    python run_multivariate.py qar chronos3    # a subset
     python run_multivariate.py --worker <model>   # internal: one model, current interpreter
 """
 
@@ -22,10 +22,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from config import DATA_PATHS, FCI_COLUMN, INDICATORS, RESULTS_PATH
+from config import COUNTRIES, DATA_PATHS, FCI_COLUMN, INDICATORS, RESULTS_PATH
 
 OUT_PATH = RESULTS_PATH / "multivariate"
-COUNTRIES = ["USA"]
 COVARIATE_PATH = Path(__file__).resolve().parent / "data" / "monthly_covariates.csv"
 CPI_COVARIATES = [
     FCI_COLUMN,
@@ -33,11 +32,10 @@ CPI_COVARIATES = [
     "import_minus_cpi",  # import price index YoY minus CPI YoY
 ]
 
-MODEL_NAMES = ["qar", "chronos2", "chronos3", "t0gamma", "timestral"]
+MODEL_NAMES = ["qar", "chronos3", "t0gamma", "timestral"]
 
 FORECASTERS = {
     "qar": "qar_x",
-    "chronos2": "chronos2_x",
     "chronos3": "chronos3_x",
     "t0gamma": "t0gamma_x",
     "timestral": "timestral_x",
@@ -45,21 +43,26 @@ FORECASTERS = {
 
 
 def load_fci(column=FCI_COLUMN):
-    """Load the FCI as a monthly USA series."""
+    """Load the FCI as a monthly panel: one column per country (ISO alpha-3)."""
 
     fci = pd.read_csv(DATA_PATHS["fci"], usecols=["date", "iso_alpha3", column])
     fci["date"] = pd.to_datetime(fci["date"], format="%m/%d/%Y")
-    fci = fci.loc[fci["iso_alpha3"] == "USA", ["date", column]]
-    return fci.set_index("date").sort_index()[[column]]
+    return fci.pivot(index="date", columns="iso_alpha3", values=column).sort_index()
 
 
-def load_us_covariates():
-    """Load the US columns from the compiled monthly covariate panel."""
+def load_covariates():
+    """Load the compiled monthly covariate panel as {country: date-indexed frame}.
+
+    Interior gaps (e.g. USA unemployment 2025-10) are forward-filled with the
+    last known value, so no future data enters and QAR-X never drops the
+    origin row.
+    """
 
     covariates = pd.read_csv(COVARIATE_PATH, parse_dates=["date"])
-    covariates = covariates.loc[covariates["country"] == "USA"].copy()
-    covariates = covariates.drop(columns="country").set_index("date").sort_index()
-    return covariates
+    return {
+        country: group.drop(columns="country").set_index("date").sort_index().ffill()
+        for country, group in covariates.groupby("country")
+    }
 
 
 def worker(model_name):
@@ -68,7 +71,7 @@ def worker(model_name):
 
     f = getattr(mv, FORECASTERS[model_name])
     fci = load_fci()
-    us_covariates = load_us_covariates()
+    covariates = load_covariates()
     OUT_PATH.mkdir(parents=True, exist_ok=True)
 
     for indicator in INDICATORS:
@@ -80,9 +83,9 @@ def worker(model_name):
             print_progress(f"{model_name}+{indicator} covariates/{indicator}", i, len(panel.columns))
 
             x = pd.DataFrame(index=panel[c].index)
-            x[FCI_COLUMN] = fci.reindex(panel[c].index)[FCI_COLUMN]
+            x[FCI_COLUMN] = fci[c].reindex(panel[c].index)
             if indicator == "cpi":
-                x = x.join(us_covariates[CPI_COVARIATES[1:]], how="left")
+                x = x.join(covariates[c][CPI_COVARIATES[1:]], how="left")
 
             x = x[covariate_names]
             # backtest hands the forecaster y up to the origin; x is cut to the same dates
