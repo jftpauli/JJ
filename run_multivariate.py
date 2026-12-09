@@ -7,8 +7,8 @@ Models: chronos2, chronos3, t0gamma, timestral (zero-shot, FCI as covariate) and
 
 The output files have the same layout as results/<model>_<indicator>_forecasts.csv,
 so the univariate runs are the natural "without FCI" comparison.
-For CPI, covariates are the US monthly expectations, unemployment, import-price
-index, and FCI. IPI uses only the FCI.
+For CPI, covariates are US unemployment, import prices minus CPI (YoY), and
+the FCI. IPI uses only the FCI.
 
 Usage:
     python run_multivariate.py                 # all models, each in its own venv
@@ -29,9 +29,8 @@ COUNTRIES = ["USA"]
 COVARIATE_PATH = Path(__file__).resolve().parent / "data" / "monthly_covariates.csv"
 CPI_COVARIATES = [
     FCI_COLUMN,
-    "longtermexpectation",
     "unemployment",
-    "import_price_index",
+    "import_minus_cpi",  # import price index YoY minus CPI YoY
 ]
 
 MODEL_NAMES = ["qar", "chronos2", "chronos3", "t0gamma", "timestral"]
@@ -58,8 +57,8 @@ def load_us_covariates():
     """Load the US columns from the compiled monthly covariate panel."""
 
     covariates = pd.read_csv(COVARIATE_PATH, parse_dates=["date"])
-    covariates = covariates.loc[covariates["region"] == "US"].copy()
-    covariates = covariates.drop(columns="region").set_index("date").sort_index()
+    covariates = covariates.loc[covariates["country"] == "USA"].copy()
+    covariates = covariates.drop(columns="country").set_index("date").sort_index()
     return covariates
 
 
