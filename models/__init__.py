@@ -9,8 +9,6 @@ on the QUANTILES grid in config.toml, so they are interchangeable at an origin.
     quantile_ar          direct quantile AR - distribution-free and conditional
     chronos3              pretrained foundation model, zero-shot, measured against quantile_ar
     sundial               pretrained foundation model, zero-shot, measured against quantile_ar
-    timesfm               pretrained foundation model, zero-shot, measured against quantile_ar
-    moirai                pretrained foundation model, zero-shot, measured against quantile_ar
     timestral             pretrained foundation model, zero-shot, measured against quantile_ar
     t0gamma               pretrained foundation model, zero-shot, measured against quantile_ar
 
@@ -20,8 +18,7 @@ set to y_{t+h}, never a recursive unrolling.
 
 from .qar import quantile_ar
 
-__all__ = ["chronos3", "moirai", "quantile_ar", "sundial",
-           "t0gamma", "timesfm", "timestral"]
+__all__ = ["chronos3", "quantile_ar", "sundial", "t0gamma", "timestral"]
 
 
 def __getattr__(name):
@@ -34,12 +31,6 @@ def __getattr__(name):
     if name == "sundial":
         from .sundial import sundial
         return sundial
-    if name == "timesfm":
-        from .timesfm import timesfm
-        return timesfm
-    if name == "moirai":
-        from .moirai import moirai
-        return moirai
     if name == "timestral":
         from .timestral import timestral
         return timestral

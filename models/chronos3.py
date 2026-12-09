@@ -14,8 +14,7 @@ series' own past and emits the quantiles of y_{t+1..t+h} in one forward pass
   Its other inference defaults (symmetric averaging, context upsampling for
   short histories) are kept; trend differencing stays off, as in `predict`.
 * **Pre-training leakage is not controlled.** The training cutoff is
-  2025-01-15, so the evaluation period overlaps the training data - the same
-  caveat as for Chronos-2.
+  2025-01-15, so the evaluation period overlaps the training data.
 
 Deterministic: quantiles come from a quantile head, not sampled paths.
 """
