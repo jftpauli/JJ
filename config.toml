@@ -12,7 +12,7 @@ RESULTS_PATH = "results"
 
 # Financial conditions index used as covariate by run_multivariate.py
 # (column of data/covariates/FCIs_ABV_IMFER_v4-FCIs.csv: ew_fci, pca_fci or tvp_fci)
-FCI_COLUMN = "tvp_fci"
+FCI_COLUMN = "ew_fci"
 
 MODELS = ["qar", "chronos3", "sundial", "timestral", "t0gamma"]
 
