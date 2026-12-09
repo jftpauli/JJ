@@ -18,7 +18,9 @@ Outputs in ``data/``:
 * ``OECD_ipi_yoy_vintages_monthly_long.csv``
 * ``OECD_cpi_yoy_latest_monthly_panel.csv``
 * ``OECD_ipi_yoy_latest_monthly_panel.csv``
-* ``FCIs_ABV_IMFER_v4-FCIs.csv``
+* ``covariates/FCIs_ABV_IMFER_v4-FCIs.csv``
+* ``covariates/OECD_monthly_unemployment.csv``
+* ``covariates/IMF_CTOT_monthly_import.csv``
 
 The first two files retain every edition and are the source for real-time
 analysis. The two panel files select the latest available release for each
@@ -45,7 +47,7 @@ import pandas as pd
 import requests
 
 
-COUNTRIES = ["DEU", "FRA", "GBR", "USA", "JPN"]
+COUNTRIES = ["DEU", "FRA", "GBR", "USA", "JPN", "SWE"]
 START_DATE = "1990-01"
 END_DATE = "2026-08"
 OUTPUT_FOLDER = "data"
@@ -54,7 +56,13 @@ FCI_URL = (
     "https://raw.githubusercontent.com/arrigons/FCIs/main/"
     "FCIs_ABV_IMFER_v4.xlsx"
 )
-FCI_FILE = "FCIs_ABV_IMFER_v4-FCIs.csv"
+FCI_FILE = "covariates/FCIs_ABV_IMFER_v4-FCIs.csv"
+UNEMPLOYMENT_FILE = "covariates/OECD_monthly_unemployment.csv"
+IMF_CTOT_FILE = "covariates/IMF_CTOT_monthly_import.csv"
+IMF_CTOT_BASE_URL = (
+    "https://api.imf.org/external/sdmx/3.0/data/"
+    "dataflow/IMF.RES/CTOT/5.0.1"
+)
 
 REVISION_FLOW = (
     "OECD.SDD.STES,"
@@ -65,6 +73,12 @@ REVISION_FLOW = (
 PRICES_FLOW = (
     "OECD.SDD.TPS,"
     "DSD_PRICES_COICOP2018@DF_PRICES_C2018_ALL,"
+    "1.0"
+)
+
+UNEMPLOYMENT_FLOW = (
+    "OECD.SDD.TPS,"
+    "DSD_LFS@DF_IALFS_UNE_M,"
     "1.0"
 )
 
@@ -106,7 +120,123 @@ def download_fci():
         "%m/%d/%Y"
     )
     path = os.path.join(OUTPUT_FOLDER, FCI_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     fci.to_csv(path, index=False)
+    print(f"saved {path}")
+
+
+def download_imf_ctot():
+    """Download monthly commodity import-price indices from the IMF API."""
+
+    frames = []
+    for country in COUNTRIES:
+        url = (
+            f"{IMF_CTOT_BASE_URL}/{country}.CMPI_CTOTM_TM.R_RW_IX.M"
+            "?c%5BTIME_PERIOD%5D=ge%3A1990-01-01+le%3A2026-12-30"
+            "&attributes=all&detail=full&includeHistory=true&limit=100"
+        )
+        response = requests.get(
+            url,
+            timeout=REQUEST_TIMEOUT,
+            headers={"Accept": "application/vnd.sdmx.data+csv;version=2.0.0"},
+        )
+        response.raise_for_status()
+        country_frame = pd.read_csv(
+            io.BytesIO(response.content), low_memory=False
+        )
+        frames.append(country_frame)
+
+    frame = pd.concat(frames).reset_index(drop=True)
+
+    required_columns = {
+        "COUNTRY",
+        "INDICATOR",
+        "WGT_TYPE",
+        "FREQUENCY",
+        "TIME_PERIOD",
+        "OBS_VALUE",
+    }
+    missing = required_columns - set(frame.columns)
+    if missing:
+        raise ValueError(
+            f"IMF CTOT data is missing columns: {sorted(missing)}"
+        )
+
+    frame = frame[
+        frame["COUNTRY"].isin(COUNTRIES)
+        & (frame["INDICATOR"] == "CMPI_CTOTM_TM")
+        & (frame["WGT_TYPE"] == "R_RW_IX")
+        & (frame["FREQUENCY"] == "M")
+    ].copy()
+    frame["date"] = pd.to_datetime(
+        frame["TIME_PERIOD"], format="%Y-M%m", errors="coerce"
+    )
+    frame["import_price_index"] = pd.to_numeric(
+        frame["OBS_VALUE"], errors="coerce"
+    )
+    frame = frame[
+        ["COUNTRY", "date", "import_price_index"]
+    ].rename(columns={"COUNTRY": "country"})
+    frame = frame.dropna(subset=["date", "import_price_index"])
+    if frame.empty:
+        raise ValueError("No monthly IMF CTOT import-price observations found.")
+
+    path = os.path.join(OUTPUT_FOLDER, IMF_CTOT_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    frame.to_csv(path, index=False, date_format="%Y-%m-%d")
+    print(f"saved {path}")
+
+
+def download_unemployment():
+    """Download and save monthly OECD unemployment for the workflow countries."""
+
+    url = (
+        "https://sdmx.oecd.org/public/rest/data/"
+        f"{UNEMPLOYMENT_FLOW}?startPeriod={START_DATE}"
+        f"&endPeriod={END_DATE}"
+        "&dimensionAtObservation=AllDimensions"
+        "&format=csvfilewithlabels"
+    )
+    response = requests.get(url, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    frame = pd.read_csv(io.StringIO(response.text), low_memory=False)
+
+    required_columns = {
+        "REF_AREA",
+        "FREQ",
+        "MEASURE",
+        "UNIT_MEASURE",
+        "TRANSFORMATION",
+        "ADJUSTMENT",
+        "SEX",
+        "AGE",
+        "ACTIVITY",
+        "TIME_PERIOD",
+        "OBS_VALUE",
+    }
+    missing = required_columns - set(frame.columns)
+    if missing:
+        raise ValueError(
+            f"OECD unemployment data is missing columns: {sorted(missing)}"
+        )
+
+    frame = frame[
+        (frame["REF_AREA"].isin(COUNTRIES))
+        & (frame["FREQ"] == "M")
+        & (frame["MEASURE"] == "UNE_LF_M")
+        & (frame["UNIT_MEASURE"] == "PT_LF_SUB")
+        & (frame["TRANSFORMATION"] == "_Z")
+        & (frame["ADJUSTMENT"] == "Y")
+        & (frame["SEX"] == "_T")
+        & (frame["AGE"] == "Y_GE15")
+        & (frame["ACTIVITY"] == "_Z")
+    ].copy()
+    if frame.empty:
+        raise ValueError("No monthly OECD unemployment observations found.")
+
+    path = os.path.join(OUTPUT_FOLDER, UNEMPLOYMENT_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    frame.to_csv(path, index=False)
     print(f"saved {path}")
 
 
@@ -190,9 +320,9 @@ def supplement_vintages(vintages, variable, country, index, lag):
             "source": "prices_c2018",
         }))
 
-    added = pd.concat(rows, ignore_index=True)
+    added = pd.concat(rows).reset_index(drop=True)
     print(f"{variable} {country}: {len(added):,} rows added from prices flow")
-    return pd.concat([vintages, added], ignore_index=True)
+    return pd.concat([vintages, added]).reset_index(drop=True)
 
 
 def select_index(frame, variable):
@@ -311,6 +441,8 @@ def main():
 
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)
     download_fci()
+    download_unemployment()
+    download_imf_ctot()
     all_vintages = []
 
     for country in COUNTRIES:
@@ -323,7 +455,7 @@ def main():
                 derive_yoy(index, variable, country)
             )
 
-    vintages = pd.concat(all_vintages, ignore_index=True)
+    vintages = pd.concat(all_vintages).reset_index(drop=True)
 
     for (variable, country), (key, lag) in SUPPLEMENTS.items():
         print(f"Downloading current {variable} for {country}...")

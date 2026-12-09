@@ -1,137 +1,189 @@
-"""Build a monthly US/EU covariate panel from the local source files."""
+"""Build monthly import-price-minus-CPI YoY covariates."""
 
 from pathlib import Path
 
 import pandas as pd
+from config import FCI_COLUMN
 
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "data" / "covariates"
+IMF_FILE = (
+    SOURCE
+    / "IMF_CTOT_monthly_import.csv"
+)
+UNEMPLOYMENT_FILE = (
+    SOURCE
+    / "OECD_monthly_unemployment.csv"
+)
+FCI_FILE = SOURCE / "FCIs_ABV_IMFER_v4-FCIs.csv"
+CPI_FILE = ROOT / "data" / "OECD_cpi_yoy_latest_monthly_panel.csv"
 OUTPUT = ROOT / "data" / "monthly_covariates.csv"
 START = pd.Timestamp("1990-01-01")
 
 
-def quarterly_to_monthly(frame, quarter):
-    """Repeat each quarterly observation in all three months of its quarter."""
+def load_import_price_yoy():
+    """Load the monthly commodity import-price index and convert it to YoY."""
 
-    frame = frame.copy()
-    frame["date"] = quarter.dt.to_timestamp()
-    frames = []
-    for offset in range(3):
-        monthly = frame.copy()
-        monthly["date"] = monthly["date"] + pd.DateOffset(months=offset)
-        frames.append(monthly)
-    return pd.concat(frames, ignore_index=True)
-
-
-def load_ecb():
-    frame = pd.read_csv(SOURCE / "ECB Data Portal_20261116151455.csv")
-    if len(frame.columns) != 3:
-        raise ValueError("ECB file must have date, quarter and one value column")
-    frame = frame.rename(columns={
-        frame.columns[2]: "longtermexpectation"
-    })
-    quarter = pd.PeriodIndex(frame.pop("TIME PERIOD"), freq="Q").to_series(
-        index=frame.index
+    frame = pd.read_csv(IMF_FILE, low_memory=False)
+    frame["date"] = pd.to_datetime(frame["date"], errors="raise")
+    frame["import_price_index"] = pd.to_numeric(
+        frame["import_price_index"], errors="coerce"
     )
-    return quarterly_to_monthly(frame[["longtermexpectation"]], quarter)
+    frame = frame[["country", "date", "import_price_index"]].copy()
+    frame = frame.dropna(subset=["country", "date", "import_price_index"])
+    if frame.empty:
+        raise ValueError("No monthly commodity import-price series found.")
 
+    long = frame.sort_values(["country", "date"])
+    if long.duplicated(["country", "date"]).any():
+        raise ValueError("IMF CTOT source contains duplicate country-month rows")
 
-def load_us_inflation():
-    frame = pd.read_excel(SOURCE / "Inflation.xlsx", sheet_name="INFLATION")
-    year = pd.to_numeric(frame["YEAR"], errors="raise")
-    quarter_number = pd.to_numeric(frame["QUARTER"], errors="raise")
-    quarter = pd.PeriodIndex.from_fields(
-        year=year, quarter=quarter_number, freq="Q"
-    ).to_series(index=frame.index)
-    frame["longtermexpectation"] = pd.to_numeric(
-        frame["INFCPI10YR"], errors="raise"
+    long["import_price_index_yoy"] = (
+        long.groupby("country")["import_price_index"]
+        .pct_change(12)
+        .mul(100)
     )
-    return quarterly_to_monthly(frame[["longtermexpectation"]], quarter)
+    return long[
+        ["country", "date", "import_price_index_yoy"]
+    ].dropna(subset=["import_price_index_yoy"])
 
 
-def load_ir():
-    frame = pd.read_csv(SOURCE / "IR.csv")
-    frame["date"] = pd.to_datetime(frame["observation_date"], errors="raise")
-    return frame.rename(columns={"IR": "import_price_index"})[
-        ["date", "import_price_index"]
-    ]
+def load_cpi_yoy():
+    """Load OECD CPI YoY values for all countries in the CPI panel."""
+
+    frame = pd.read_csv(CPI_FILE)
+    frame["date"] = pd.to_datetime(frame["TIME_PERIOD"], errors="raise")
+    frame = frame.drop(columns="TIME_PERIOD")
+    long = frame.melt(
+        id_vars=["date"],
+        var_name="country",
+        value_name="cpi_yoy",
+    )
+    long["cpi_yoy"] = pd.to_numeric(long["cpi_yoy"], errors="coerce")
+    long["cpi_yoy"] = long["cpi_yoy"].replace(
+        [float("inf"), float("-inf")], pd.NA
+    )
+    return long.dropna(subset=["cpi_yoy"])
 
 
-def load_eu_import_prices():
-    frame = pd.read_csv(SOURCE / "ECB Data Portal_20261116173051.csv")
-    if len(frame.columns) != 3:
-        raise ValueError("ECB import price file must have date, period and one value column")
-    frame["date"] = pd.to_datetime(frame["DATE"], errors="raise").dt.to_period(
-        "M"
-    ).dt.to_timestamp()
-    return frame.rename(columns={frame.columns[2]: "import_price_index"})[
-        ["date", "import_price_index"]
-    ]
+def load_unemployment_gap():
+    """Load monthly unemployment and estimate the HP natural-rate proxy."""
 
+    from statsmodels.tsa.filters.hp_filter import hpfilter
 
-def load_eu_unemployment():
-    frame = pd.read_csv(SOURCE / "une_rt_m__custom_24334925_linear.csv")
-    frame = frame[
-        frame["geo"].str.startswith("European Union - 27 countries")
-        & (frame["s_adj"] == "Seasonally adjusted data, not calendar adjusted data")
-    ].copy()
+    frame = pd.read_csv(UNEMPLOYMENT_FILE, low_memory=False)
     frame["date"] = pd.to_datetime(frame["TIME_PERIOD"], format="%Y-%m")
-    return frame.rename(columns={"OBS_VALUE": "unemployment"})[
-        ["date", "unemployment"]
+    frame["unemployment"] = pd.to_numeric(
+        frame["OBS_VALUE"], errors="coerce"
+    )
+    frame = frame[
+        ["REF_AREA", "date", "unemployment"]
+    ].rename(columns={"REF_AREA": "country"})
+    frame = frame.dropna(subset=["unemployment"])
+    frame = frame.sort_values(["country", "date"])
+
+    if frame.duplicated(["country", "date"]).any():
+        raise ValueError("OECD unemployment source contains duplicate country-month rows")
+
+    result = []
+    for country, group in frame.groupby("country", sort=True):
+        gap = group.set_index("date")[["unemployment"]].asfreq("MS")
+        unemployment_for_filter = gap["unemployment"].interpolate(
+            method="time", limit_area="inside"
+        )
+        _, trend = hpfilter(unemployment_for_filter, lamb=129600)
+        gap["natural_unemployment"] = trend
+        gap["unemployment_gap"] = (
+            gap["unemployment"] - gap["natural_unemployment"]
+        )
+        gap["country"] = country
+        result.append(gap.reset_index())
+
+    return pd.concat(result, ignore_index=True)[
+        [
+            "date",
+            "country",
+            "unemployment",
+            "natural_unemployment",
+            "unemployment_gap",
+        ]
     ]
 
 
-def load_us_unemployment():
-    frame = pd.read_csv(SOURCE / "UNRATE.csv")
-    frame["date"] = pd.to_datetime(frame["observation_date"], errors="raise")
-    return frame.rename(columns={"UNRATE": "unemployment"})[
-        ["date", "unemployment"]
-    ]
+def load_financial_conditions():
+    """Load the configured monthly FCI for all countries."""
+
+    frame = pd.read_csv(FCI_FILE)
+    if FCI_COLUMN not in frame.columns:
+        raise ValueError(f"FCI file does not contain configured column {FCI_COLUMN}")
+
+    frame["date"] = pd.to_datetime(frame["date"], format="%m/%d/%Y")
+    frame = frame[["iso_alpha3", "date", FCI_COLUMN]].copy()
+    frame = frame.rename(columns={"iso_alpha3": "country"})
+    if frame.duplicated(["country", "date"]).any():
+        raise ValueError("FCI source contains duplicate country-month rows")
+    frame[FCI_COLUMN] = pd.to_numeric(frame[FCI_COLUMN], errors="coerce")
+    return frame
 
 
 def build_panel():
-    sources = [
-        ("EU", load_ecb()),
-        ("EU", load_eu_import_prices()),
-        ("EU", load_eu_unemployment()),
-        ("US", load_us_inflation()),
-        ("US", load_ir()),
-        ("US", load_us_unemployment()),
+    """Construct import-price and unemployment covariates by country and month."""
+
+    import_prices = load_import_price_yoy()
+    cpi = load_cpi_yoy()
+    unemployment = load_unemployment_gap()
+    financial_conditions = load_financial_conditions()
+    panel = import_prices.merge(
+        cpi,
+        on=["country", "date"],
+        how="inner",
+        validate="one_to_one",
+    )
+    panel = panel.merge(
+        unemployment,
+        on=["country", "date"],
+        how="left",
+        validate="one_to_one",
+    )
+    panel = panel.merge(
+        financial_conditions,
+        on=["country", "date"],
+        how="left",
+        validate="one_to_one",
+    )
+    panel = panel.loc[panel["date"] >= START].copy()
+    panel["import_minus_cpi"] = (
+        panel["import_price_index_yoy"] - panel["cpi_yoy"]
+    )
+    panel = panel.sort_values(["country", "date"])
+    panel["lagged_cpi_12m_avg"] = (
+        panel.groupby("country")["cpi_yoy"]
+        .transform(lambda values: values.rolling(12, min_periods=12).mean().shift(1))
+    )
+    return panel[
+        [
+            "date",
+            "country",
+            "import_price_index_yoy",
+            "cpi_yoy",
+            "import_minus_cpi",
+            "unemployment",
+            "natural_unemployment",
+            "unemployment_gap",
+            "lagged_cpi_12m_avg",
+            FCI_COLUMN,
+        ]
     ]
-    prepared = []
-    for region, frame in sources:
-        if frame.empty or frame["date"].isna().any():
-            raise ValueError(f"{region} covariate source has no valid dates")
-        if frame["date"].duplicated().any():
-            raise ValueError(f"{region} covariate source has duplicate months")
-        if not (frame["date"].dt.day == 1).all():
-            raise ValueError(f"{region} covariate dates must be month starts")
-        prepared.append((region, frame.set_index("date").sort_index()))
-
-    end = max(frame.index.max() for _, frame in prepared)
-    dates = pd.date_range(START, end, freq="MS")
-    if dates.empty:
-        raise ValueError("No covariate observations on or after panel start")
-
-    panels = []
-    for region in ("US", "EU"):
-        panel = pd.DataFrame(index=dates)
-        for source_region, frame in prepared:
-            if source_region == region:
-                panel = panel.join(frame, how="left")
-        panel.index.name = "date"
-        panel.insert(0, "region", region)
-        panels.append(panel.reset_index())
-    return pd.concat(panels, ignore_index=True).sort_values(
-        ["date", "region"]
-    )[["date", "region", "longtermexpectation", "unemployment", "import_price_index"]]
 
 
 def main():
     panel = build_panel()
     panel.to_csv(OUTPUT, index=False, date_format="%Y-%m-%d")
-    print(f"Saved {len(panel)} rows to {OUTPUT}")
+    print(
+        f"Saved {len(panel)} country-month rows "
+        f"to {OUTPUT}"
+    )
 
 
 if __name__ == "__main__":

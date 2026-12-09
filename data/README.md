@@ -2,26 +2,15 @@
 
 ## Monthly covariates
 
-Run `python prepare_covariates.py` from the repository root to build
-`data/monthly_covariates.csv` from the files in `data/covariates/`.
-The script requires pandas and openpyxl (included in the benchmark environment).
-The CSV has one row per month and region (`US` or `EU`), from January 1990
-through the latest source month. Missing source observations remain empty.
+Run `python api_calls.py` from the repository root to download the OECD CPI,
+IPI, unemployment and FCI sources plus IMF CTOT commodity import indices.
+Then run `python prepare_covariates.py` to build `data/monthly_covariates.csv`.
 
-The panel columns are `date`, `region`, `longtermexpectation`, `unemployment`,
-and `import_price_index`. EU values are the ECB euro-area long-term inflation
-expectation, seasonally adjusted EU-27 unemployment, and the ECB import price
-index. US values are the 10-year CPI inflation expectation (`INFCPI10YR`),
-UNRATE, and the import price index in `IR.csv`. EU includes the euro-area
-series as requested; it is not an EU-wide measure. Quarterly expectations
-are repeated in all three months of their quarter; missing quarters are not
-filled.
+The panel contains `date`, `country`, `import_price_index_yoy`, `cpi_yoy`,
+`import_minus_cpi`, `unemployment`, `natural_unemployment`,
+`unemployment_gap`, `lagged_cpi_12m_avg`, and `tvp_fci`.
 
-Quarterly values assigned to earlier months can introduce look-ahead, and the
-files do not establish publication dates or vintages. Do not treat this panel
-as real-time forecast input without accounting for data availability and revisions.
-
-The OECD vintage workflow is implemented in `../oecd_api.py`. It downloads
+The API data workflow is implemented in `../api_calls.py`. It downloads
 CPI and industrial-production index observations from the OECD revisions
 dataflow, derives 12-month percentage growth within each OECD edition, and
 writes only the YoY targets to disk. Raw index values are used in memory only.
