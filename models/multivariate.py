@@ -8,7 +8,8 @@ past-only inputs: no model sees values after the origin.
 * chronos3_x  - Chronos-3, covariates as `past_covariates`.
 * t0gamma_x   - t0-gamma, covariates as HISTORICAL variates.
 * timestral_x - Timestral, covariates as `past_covariates`.
-* qar_x       - quantile AR augmented with covariate lags.
+* qar_x       - quantile AR augmented with covariate lags (per-covariate lag
+                selection; a covariate can be dropped).
 
 The foundation models are used zero-shot with the same settings as their
 univariate wrappers in models/, so the only change is the extra input row.
@@ -140,12 +141,17 @@ def timestral_x(y, x, h=12, lookback=LOOKBACK, quantiles=QUANTILES):
 def qar_x(y, x, h=12, lookback=LOOKBACK, quantiles=QUANTILES, max_x_lags=MAX_X_LAGS):
     """Quantile ARX: quantiles of y_{t+h} from target and covariate lags.
 
-        Q(y_{t+h} | .) = a + sum_j b_j y_{t-j} + sum_m sum_l c_ml x_m,t-l
+        Q(y_{t+h} | .) = a + sum_j b_j y_{t-j} + sum_m sum_{l<k_m} c_ml x_m,t-l
 
-    p is chosen as in quantile_ar (median-regression SIC on y alone), then k in
-    1..max_x_lags by the same criterion with p fixed. The shared lag count is
-    applied to every covariate. Estimated on the last `lookback` observations.
+    p is chosen as in quantile_ar (median-regression SIC on y alone). Then the
+    lag count k_m in 0..max_x_lags of each covariate is chosen jointly, over
+    every combination, by the same criterion with p fixed; k_m = 0 drops
+    covariate m. The penalty counts every coefficient: p + sum_m k_m + 1.
+    All combinations are compared on one common sample (the one the largest
+    lag counts leave). Estimated on the last `lookback` observations.
     """
+
+    from itertools import product
 
     import statsmodels.api as sm
 
@@ -156,44 +162,45 @@ def qar_x(y, x, h=12, lookback=LOOKBACK, quantiles=QUANTILES, max_x_lags=MAX_X_L
     y, x = y.iloc[-lookback:], x.iloc[-lookback:]
     p = select_lags(y, h)
 
-    y_lags = pd.concat([y.shift(j).rename(f"y_lag{j}") for j in range(p)], axis=1)
-    x_lags = pd.concat([
-        x[column].shift(j).rename(f"{column}_lag{j}")
-        for column in x.columns
-        for j in range(max_x_lags)
-    ], axis=1)
+    y_columns = [f"y_lag{j}" for j in range(p)]
+    lagged = pd.concat(
+        [y.shift(j).rename(f"y_lag{j}") for j in range(p)]
+        + [
+            x[column].shift(j).rename(f"{column}_lag{j}")
+            for column in x.columns
+            for j in range(max_x_lags)
+        ],
+        axis=1,
+    )
     target = y.shift(-h).rename("target")
 
-    # select k on one common sample (the one the largest k leaves)
-    data = y_lags.join(x_lags).join(target).dropna()
-    n = len(data)
-    best_sic, best_k = np.inf, 1
-    for k in range(1, max_x_lags + 1):
-        covariate_columns = [
+    def covariate_columns(ks):
+        return [
             f"{column}_lag{j}"
-            for column in x.columns
+            for column, k in zip(x.columns, ks)
             for j in range(k)
         ]
-        X = sm.add_constant(
-            data[list(y_lags.columns) + covariate_columns],
-            has_constant="add",
-        )
-        resid = sm.QuantReg(data["target"], X).fit(q=0.5, max_iter=10000).resid
-        sic = np.log(np.mean(np.abs(resid))) + (p + k + 1) * np.log(n) / (2 * n)
-        if sic < best_sic:
-            best_sic, best_k = sic, k
 
-    selected_covariate_columns = [
-        f"{column}_lag{j}"
-        for column in x.columns
-        for j in range(best_k)
-    ]
-    X = sm.add_constant(
-        y_lags.join(x_lags[selected_covariate_columns]),
-        has_constant="add",
-    )
+    # select (k_1, ..., k_M) on one common sample
+    data = lagged.join(target).dropna()
+    n = len(data)
+    best_sic, best_ks = np.inf, (0,) * len(x.columns)
+    for ks in product(range(max_x_lags + 1), repeat=len(x.columns)):
+        X = sm.add_constant(data[y_columns + covariate_columns(ks)], has_constant="add")
+        resid = sm.QuantReg(data["target"], X).fit(q=0.5, max_iter=10000).resid
+        n_params = p + sum(ks) + 1
+        sic = np.log(np.mean(np.abs(resid))) + n_params * np.log(n) / (2 * n)
+        if sic < best_sic:
+            best_sic, best_ks = sic, ks
+
+    X = sm.add_constant(lagged[y_columns + covariate_columns(best_ks)], has_constant="add")
     data = X.join(target).dropna()
-    x_new = X.dropna().iloc[[-1]]
+    x_new = X.iloc[[-1]]
+    if x_new.isna().any(axis=None):
+        raise ValueError(
+            f"qar_x: regressors missing at origin {X.index[-1]:%Y-%m}: "
+            f"{list(x_new.columns[x_new.isna().iloc[0]])}"
+        )
 
     preds = [
         sm.QuantReg(data["target"], data.drop(columns="target")).fit(q=tau, max_iter=5000)
