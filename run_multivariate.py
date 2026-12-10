@@ -1,12 +1,13 @@
 """Multivariate pipeline: rolling-origin quantile forecasts of CPI and IPI with
 past-only covariates
--> results/multivariate/<model>_<indicator>_forecasts.csv
+-> results/lookback_<n>/multivariate/<model>_<indicator>_forecasts.csv, once per
+window in LOOKBACKS
 
 Models: chronos3, t0gamma, timestral (zero-shot, FCI as covariate) and qar
 (quantile AR plus FCI lags) as the benchmark. See models/multivariate.py.
 
-The output files have the same layout as results/<model>_<indicator>_forecasts.csv,
-so the univariate runs are the natural "without FCI" comparison.
+The output files have the same layout as results/lookback_<n>/<model>_<indicator>_forecasts.csv,
+so the univariate runs with the same window are the natural "without covariates" comparison.
 For CPI, covariates are each country's unemployment, import prices minus CPI (YoY), and
 the FCI. IPI uses only the FCI.
 
@@ -22,9 +23,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from config import COUNTRIES, DATA_PATHS, FCI_COLUMN, INDICATORS, RESULTS_PATH
+from config import COUNTRIES, DATA_PATHS, FCI_COLUMN, INDICATORS, LOOKBACKS, RESULTS_PATH, results_dir
 
-OUT_PATH = RESULTS_PATH / "multivariate"
 COVARIATE_PATH = Path(__file__).resolve().parent / "data" / "monthly_covariates.csv"
 CPI_COVARIATES = [
     FCI_COLUMN,
@@ -72,15 +72,15 @@ def worker(model_name):
     f = getattr(mv, FORECASTERS[model_name])
     fci = load_fci()
     covariates = load_covariates()
-    OUT_PATH.mkdir(parents=True, exist_ok=True)
-
-    for indicator in INDICATORS:
+    for lookback, indicator in ((lb, ind) for lb in LOOKBACKS for ind in INDICATORS):
+        out_path = results_dir(lookback) / "multivariate"
+        out_path.mkdir(parents=True, exist_ok=True)
         panel = pd.read_csv(DATA_PATHS[indicator], index_col=0, parse_dates=True)[COUNTRIES]
 
         results = {}
         for i, c in enumerate(panel, start=1):
             covariate_names = CPI_COVARIATES if indicator == "cpi" else [FCI_COLUMN]
-            print_progress(f"{model_name}+{indicator} covariates/{indicator}", i, len(panel.columns))
+            print_progress(f"{model_name}+covariates/{indicator} lookback={lookback}", i, len(panel.columns))
 
             x = pd.DataFrame(index=panel[c].index)
             x[FCI_COLUMN] = fci[c].reindex(panel[c].index)
@@ -89,11 +89,11 @@ def worker(model_name):
 
             x = x[covariate_names]
             # backtest hands the forecaster y up to the origin; x is cut to the same dates
-            forecast = lambda y, h, x=x: f(y, x.reindex(y.index), h=h)
+            forecast = lambda y, h, x=x, lookback=lookback: f(y, x.reindex(y.index), h=h, lookback=lookback)
             results[c] = country_forecasts(forecast, panel[c])
 
         results = {c: r for c, r in results.items() if not r.empty}
-        path = OUT_PATH / f"{model_name}_{indicator}_forecasts.csv"
+        path = out_path / f"{model_name}_{indicator}_forecasts.csv"
         pd.concat(results, names=["country", "origin"]).to_csv(path, float_format="%.6f")
         print("saved", path)
 

@@ -1,15 +1,18 @@
 """Run rolling-origin quantile forecasts for ONE model, invoked by run_forecasts.py
-in the model's own venv -> results/<model>_<indicator>_forecasts.csv.
+in the model's own venv, once per window in LOOKBACKS
+-> results/lookback_<n>/<model>_<indicator>_forecasts.csv.
 
 Usage: python forecast_worker.py <model_name>
 """
 
 import sys
+from functools import partial
 
 import pandas as pd
 
 from config import (COUNTRIES, DATA_PATHS, FORECAST_HORIZONS,
-                    FORECAST_START_DATE, INDICATORS, QUANTILES, RESULTS_PATH)
+                    FORECAST_START_DATE, INDICATORS, LOOKBACKS, QUANTILES,
+                    results_dir)
 
 AVAILABLE_MODELS = {
     "qar": lambda: __import__("models.qar", fromlist=["quantile_ar"]).quantile_ar,
@@ -83,19 +86,21 @@ def main(model_name):
     if model_name not in AVAILABLE_MODELS:
         raise ValueError(f"Unknown forecast model: {model_name}")
 
-    forecast = AVAILABLE_MODELS[model_name]()
+    model = AVAILABLE_MODELS[model_name]()
 
-    RESULTS_PATH.mkdir(parents=True, exist_ok=True)
+    for lookback, indicator in ((lb, ind) for lb in LOOKBACKS for ind in INDICATORS):
 
-    for indicator in INDICATORS:
+        forecast = partial(model, lookback=lookback)
+        out_dir = results_dir(lookback)
+        out_dir.mkdir(parents=True, exist_ok=True)
 
         panel = pd.read_csv(DATA_PATHS[indicator], index_col=0, parse_dates=True)[COUNTRIES]
 
-        path = RESULTS_PATH / f"{model_name}_{indicator}_forecasts.csv"
+        path = out_dir / f"{model_name}_{indicator}_forecasts.csv"
 
         country_results = {}
         for i, c in enumerate(panel, start=1):
-            print_progress(f"{model_name}/{indicator}", i, len(panel.columns))
+            print_progress(f"{model_name}/{indicator} lookback={lookback}", i, len(panel.columns))
             country_results[c] = country_forecasts(forecast, panel[c])
 
         country_results = {

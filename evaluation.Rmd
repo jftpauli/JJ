@@ -15,13 +15,15 @@ library(RcppTOML)
 config <- parseTOML("config.toml")
 
 COUNTRIES <- config$COUNTRIES
-LOOKBACK <- config$LOOKBACK
+# Window to evaluate: one of config$LOOKBACKS (results/lookback_<n>/)
+LOOKBACK <- 120
+stopifnot(LOOKBACK %in% config$LOOKBACKS)
 N_SAMPLES <- config$N_SAMPLES
 FORECAST_HORIZONS <- config$FORECAST_HORIZONS
 QUANTILES <- config$QUANTILES
 FORECAST_START_DATE <- as.Date(config$FORECAST_START_DATE)
 INDICATORS <- config$INDICATORS
-RESULTS_PATH <- config$RESULTS_PATH
+RESULTS_PATH <- file.path(config$RESULTS_PATH, paste0("lookback_", LOOKBACK))
 DATA_PATHS <- config$DATA_PATHS
 ```
 

@@ -1,5 +1,6 @@
 """Orchestrator: runs each selected model as a separate subprocess in its own
-venv (no manual activation needed) -> results/<model>_<indicator>_forecasts.csv.
+venv (no manual activation needed), once per window in LOOKBACKS
+-> results/lookback_<n>/<model>_<indicator>_forecasts.csv.
 
 Edit MODEL_NAMES below to choose what runs.
 """
